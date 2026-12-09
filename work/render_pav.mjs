@@ -1,0 +1,12 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { FileBlob, SpreadsheetFile } from '@oai/artifact-tool';
+const work = path.dirname(fileURLToPath(import.meta.url));
+const source = path.join(work, '..', 'outputs', process.argv[2] || 'OVER — предложения под каждым товаром.xlsx');
+const book = await SpreadsheetFile.importXlsx(await FileBlob.load(source));
+const sheetName = process.argv[3] || 'Павлодар';
+const preview = await book.render({ sheetName, range: 'A1:I15', scale: 1, format: 'png' });
+await fs.writeFile(path.join(work, sheetName === 'Астана' ? 'astana-preview.png' : 'pav-preview.png'), new Uint8Array(await preview.arrayBuffer()));
+const sheet = book.worksheets.getItem(sheetName);
+console.log(JSON.stringify({ headers: sheet.getRange('B8:I8').values, sample: sheet.getRange('B10:I10').formulas }));

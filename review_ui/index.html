@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OVER · Сопоставление товаров</title><link rel="stylesheet" href="/app.css"></head>
+<body>
+<header class="top"><div class="brand"><span class="wordmark">OVER</span><span class="divider"></span><span>Каталоги</span></div><div class="actions"><a class="button" href="/almaty">Цены Алматы</a><button id="import"><i data-ic="upload"></i>Открыть CSV</button><a class="button" href="/export.csv" download><i data-ic="download"></i>Скачать CSV</a><input id="file" type="file" accept=".csv,text/csv" hidden></div></header>
+<main>
+<div class="headline"><h1>Сопоставление товаров</h1><span class="file" id="dataset"></span></div>
+<nav class="statuses" id="statuses" aria-label="Статус сопоставления"></nav>
+<div class="workspace">
+<aside class="panel sidebar"><div class="panelhead"><h2>Очередь товаров</h2><span class="total" id="total"></span></div>
+<div class="filters"><label class="search"><i data-ic="search"></i><input id="queueSearch" placeholder="Название или артикул" aria-label="Найти товар в очереди"></label>
+<div class="filterrow"><label>Магазин<select id="shop"><option value="">Все магазины</option><option value="directshop">Directshop</option><option value="greenprice">GreenPrice</option><option value="forcecom">Forcecom</option><option value="arondite">Arondite</option><option value="starlinecomp">StarlineComp</option><option value="whitewind">Белый Ветер</option></select></label><label>Категория<select id="category"><option value="">Все категории</option></select></label></div></div>
+<label id="hideRow" style="display:flex;align-items:center;gap:6px;padding:0 14px 10px;color:var(--muted);font-size:12px" hidden><input id="hideReviewed" type="checkbox" checked>Скрыть обработанные</label>
+<div id="queue" class="queue"></div>
+<div class="pager"><button id="prev" aria-label="Предыдущая страница">‹</button><span id="pages"></span><button id="next" aria-label="Следующая страница">›</button></div></aside>
+<section class="panel details"><div class="panelhead"><h2>Сверка карточек</h2><span id="statepill"></span></div>
+<div id="detail" hidden><div class="comparison"><article><h3><i data-ic="store"></i>У конкурента</h3><div id="source"></div></article><article><h3><i data-ic="box"></i>В каталоге OVER</h3><div id="target"></div></article></div>
+<div class="decisionbar"><button id="absent" class="textbtn"><i data-ic="minus"></i>Нет в каталоге</button><button id="reset" class="textbtn" hidden>Отменить решение</button><button class="primary" id="save" disabled><i data-ic="link"></i><span id="saveLabel">Подтвердить пару</span></button></div>
+<button id="editPair" class="textbtn" style="margin:8px 16px" hidden>Изменить пару</button>
+<div id="picker"><div class="findhead"><h2>Подбор из каталога OVER</h2><span id="catalogSize"></span></div>
+<div class="finder"><label class="search"><i data-ic="search"></i><input id="overSearch" placeholder="Поиск по SKU, артикулу или названию в каталоге OVER" aria-label="Поиск в каталоге OVER"></label></div>
+<div class="results-title"><span id="resultsLabel">Предложенные товары</span><span>Артикул / SKU OVER</span></div><div id="results" class="results"></div></div></div>
+<div class="empty" id="welcome">Выберите товар в очереди.</div>
+</section></div></main>
+<div id="toast" role="status" aria-live="polite" hidden></div><script src="/app.js"></script>
+</body></html>
