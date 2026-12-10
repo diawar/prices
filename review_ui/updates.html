@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Обновление цен · Over Club Price</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/updates.js" defer></script>
+</head>
+<body>
+  <!-- site-header -->
+  <main>
+    <div class="headline">
+      <h1>Обновление цен</h1>
+      <div class="actions">
+        <button id="watchToggle" type="button" disabled>Начать наблюдение</button>
+        <button id="watchRun" class="primary" type="button" disabled>Проверить сейчас</button>
+      </div>
+    </div>
+    <p class="regional-note">Наблюдение проверяет до 12 сопоставленных карточек каждого магазина раз в 15 минут, пока приложение запущено. Полное обновление прайсов пока без расписания.</p>
+    <p class="watch-status" id="watchStatus" role="status">Загрузка наблюдения…</p>
+
+    <section class="panel" aria-label="Проверки магазинов">
+      <div class="panelhead"><h2>Магазины</h2></div>
+      <div class="regional-scroll" tabindex="0" aria-label="Статус проверок магазинов">
+        <table class="regional-table watch-table">
+          <thead><tr><th scope="col">Магазин</th><th scope="col">Проверено / в выборке</th>
+            <th scope="col">Изменилось за проверку</th><th scope="col">Последняя проверка</th>
+            <th scope="col">Последнее изменение</th><th scope="col">Ошибки проверки</th></tr></thead>
+          <tbody id="watchShops"><tr><td colspan="6" class="empty">Загрузка статуса…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel watch-history" aria-label="История изменений цен">
+      <div class="panelhead">
+        <h2>Изменения цен</h2>
+        <label class="watch-filter">Магазин
+          <select id="watchSeller"><option value="">Все магазины</option></select>
+        </label>
+      </div>
+      <p class="category-note">Цена меняется между двумя проверками. Время в журнале указывает, когда мы впервые увидели новую цену.</p>
+      <div class="regional-scroll" tabindex="0" aria-label="Журнал изменений цен">
+        <table class="regional-table watch-table">
+          <colgroup><col><col class="watch-product"><col><col><col><col><col></colgroup>
+          <thead><tr><th scope="col">Магазин</th><th scope="col">Товар</th><th scope="col">Было</th>
+            <th scope="col">Стало</th><th scope="col">Разница</th>
+            <th scope="col">Видели старую цену</th><th scope="col">Заметили новую цену</th></tr></thead>
+          <tbody id="watchChanges"><tr><td colspan="7" class="empty">Изменения пока не зафиксированы.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Цены по категориям · Over Club Price</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/kaspi-refresh.js" defer></script>
+</head>
+<body>
+  <!-- site-header -->
+  <main class="regional-main">
+    <h1>Сравнение цен по категориям</h1>
+    <nav class="view-tabs" aria-label="Вид сравнения">
+      <a href="$market_url"$market_current>OVER и рынок</a>
+      <a href="$stores_url"$stores_current>Два конкурента</a>
+      <a href="$kaspi_url"$kaspi_current>OVER и Kaspi</a>
+    </nav>
+    <section class="panel" aria-label="Цены по категориям">
+      <form class="regional-filters category-filters" action="/price-categories" method="get">
+        <input type="hidden" name="view" value="$view">
+        <label><span>Город или витрина</span><select name="city">$scopes</select></label>
+        $fields
+        <label><span>Категория</span><input name="q" value="$query" placeholder="Например, материнские платы"></label>
+        <button type="submit">Показать</button>
+        $kaspi_refresh
+      </form>
+      <p class="category-note">$note</p>
+      <div class="regional-scroll" tabindex="0" aria-label="Таблица категорий">
+        <table class="regional-table category-table$table_mode">
+          <colgroup><col class="category-name"><col><col><col><col><col><col><col class="category-range">$parity_col</colgroup>
+          <thead><tr>
+            <th scope="col">Категория</th><th scope="col">$count_heading</th>
+            <th scope="col">Медиана, ₸</th><th scope="col">Медиана, %</th>
+            <th scope="col">Дешевле</th><th scope="col">Поровну</th><th scope="col">Дороже</th>
+            <th scope="col">Средние 50% разниц</th>
+            $parity_heading
+          </tr></thead>
+          <tbody>$rows</tbody>
+        </table>
+      </div>
+      <p class="category-note">
+        Сравнено $total SKU. Для каждого товара разница в процентах рассчитана от цены справа.
+        Даты проверки двух цен отличаются максимум на 2 дня.
+      </p>
+    </section>
+  </main>
+</body>
+</html>

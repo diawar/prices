@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const labels = {pending:"На проверке",manual:"Вручную",auto:"Автоматически",absent:"Нет в каталоге",error:"Ошибки",all:"Все товары"};
 const shopName = {directshop:"Directshop",greenprice:"GreenPrice",forcecom:"Forcecom",arondite:"Arondite",starlinecomp:"StarlineComp",whitewind:"Белый Ветер"};
+const whitewindCities = [["Алматы","stock_almaty"],["Астана","stock_astana"],["Павлодар","stock_pavlodar"]];
 const icons = {
  upload:'<path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/>',
  download:'<path d="M12 3v13m-5-5 5 5 5-5M4 16v4h16v-4"/>',
@@ -29,6 +30,22 @@ function safe(fn){return (...args)=>Promise.resolve(fn(...args)).catch(e=>notify
 function link(url,label){return /^https?:\/\//i.test(url||"")?'<a class="link" target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+label+' ↗</a>':"";}
 function facts(pairs){return '<dl class="facts">'+pairs.filter(p=>p[1]!==""&&p[1]!=null).map(([k,v,code])=>'<dt>'+esc(k)+'</dt><dd class="'+(code?"code":"")+'">'+esc(v)+'</dd>').join("")+'</dl>';}
 function empty(text){return '<div class="empty">'+esc(text)+'</div>';}
+function paintWhitewindStock(row, checking=false){
+ const block=$("whitewindStock");if(!block)return;
+ const stock=whitewindCities.map(([city,key])=>[city,checking&&row[key]==="Не проверено"?"Проверяем…":row[key]]);
+ block.innerHTML=facts(stock);
+}
+async function refreshWhitewindStock(id,seq,start=true){
+ try {
+  const d=await api("/api/whitewind-stock",{id,start:start?"1":"0"});
+  if(seq!==st.itemSeq||id!==st.id)return;
+  Object.assign(st.detail.row,d.stock);
+  paintWhitewindStock(d.stock,d.checking);
+  if(d.checking)setTimeout(()=>{if(seq===st.itemSeq&&id===st.id)void refreshWhitewindStock(id,seq,false);},1500);
+ } catch (e) {
+  if(seq===st.itemSeq&&id===st.id)paintWhitewindStock(st.detail.row);
+ }
+}
 function clearDetail(){
  st.itemSeq++;st.searchSeq++;st.detail=null;st.selected=null;st.results=[];$("detail").hidden=true;$("welcome").hidden=false;$("statepill").textContent="";
 }
@@ -56,19 +73,28 @@ async function openItem(id){
  const d=await api("/api/detail",{id});if(seq!==st.itemSeq)return;
  st.detail=d;st.selected=d.linked;$("detail").hidden=false;$("welcome").hidden=true;
  const r=d.row;
- $("source").innerHTML='<div class="itemname">'+esc(r.name||"Ошибка карточки")+'</div><div class="sub">'+esc(shopName[r.shop])+' · '+esc(r.group)+'</div>'+facts([["Артикул",r.article||"Не указан",true],["Код магазина",r.shop_sku,true],["Бренд",r.brand],["Цена",Number(r.price_kzt)>0?fmt(r.price_kzt)+" ₸":"Не указана"],["Наличие",r.availability],["Результат парсера",r.error||r.match]])+link(r.url,"Карточка продавца");
+ const whitewind=r.shop==="whitewind";
+ $("source").innerHTML='<div class="itemname">'+esc(r.name||"Ошибка карточки")+'</div><div class="sub">'+esc(shopName[r.shop])+' · '+esc(r.group)+'</div>'+facts([["Артикул", (r.manufacturer_article??r.article)||"Не указан",true],["Код магазина",r.shop_sku,true],["Бренд",r.brand],[whitewind?"Онлайн-цена":"Цена",Number(r.price_kzt)>0?fmt(r.price_kzt)+" ₸":"Не указана"],["Наличие",whitewind?"":r.availability],["Результат парсера",r.error||r.match]])+(whitewind?'<div id="whitewindStock" aria-label="Наличие по городам" aria-live="polite"></div>':"")+link(r.url,"Карточка продавца");
+ if(whitewind){
+  paintWhitewindStock(r);
+  if(!r.error&&whitewindCities.some(([,key])=>r[key]==="Не проверено"))void refreshWhitewindStock(id,seq);
+ }
  $("statepill").innerHTML='<span class="pill '+(["manual","auto"].includes(d.status)?"ok":"")+'">'+labels[d.status]+'</span>';
  $("reset").hidden=!["manual","absent"].includes(d.status);
- $("picker").hidden=d.status==="manual";
+ $("picker").hidden=["auto","manual"].includes(d.status);
  $("editPair").hidden=!$("picker").hidden;
  renderSelection();if(!$("picker").hidden)await search();
 }
 function renderSelection(){
  const x=st.selected,d=st.detail;if(!d)return;
  $("target").innerHTML=x?'<div class="itemname">'+esc(x.name)+'</div><div class="sub">OVER · '+esc(x.category)+'</div>'+facts([["Артикул",x.article||"Не указан",true],["SKU OVER",x.sku,true],["Бренд",x.brand]])+link(x.url,"Карточка OVER"):'<div class="placeholder">'+icon("link")+'<span>Выберите товар OVER<br>из списка ниже</span></div>';
- const confirmed=d.status==="manual"&&x?.sku===d.linked?.sku;
- $("save").disabled=st.busy||!x||d.status==="error"||confirmed;
- $("saveLabel").textContent=confirmed?"Пара подтверждена":"Подтвердить пару";
+ const unchanged=x?.sku===d.linked?.sku;
+ const automatic=d.status==="auto";
+ const confirmed=d.status==="manual"&&unchanged;
+ $("save").hidden=automatic&&($("picker").hidden||unchanged);
+ $("save").disabled=st.busy||!x||d.status==="error"||confirmed||(automatic&&unchanged);
+ $("saveLabel").textContent=automatic?"Сохранить новую пару":confirmed?"Пара подтверждена":"Подтвердить пару";
+ $("absent").hidden=automatic&&$("picker").hidden;
  $("absent").disabled=st.busy||d.status==="absent"||d.status==="error";$("reset").disabled=st.busy;
  for(const b of $("results").querySelectorAll("button")){b.classList.toggle("picked",b.dataset.sku===x?.sku);b.setAttribute("aria-pressed",String(b.dataset.sku===x?.sku));}
 }
@@ -97,7 +123,7 @@ $("results").onclick=e=>{const b=e.target.closest("button");if(b){st.selected=st
 $("shop").onchange=safe(async()=>{$("category").value="";st.page=0;await loadQueue();});
 $("category").onchange=safe(async()=>{st.page=0;await loadQueue();});
 $("hideReviewed").onchange=safe(async()=>{st.page=0;await loadQueue();});
-$("editPair").onclick=safe(async()=>{$("picker").hidden=false;$("editPair").hidden=true;$("overSearch").focus();await search();});
+$("editPair").onclick=safe(async()=>{$("picker").hidden=false;$("editPair").hidden=true;renderSelection();$("overSearch").focus();await search();});
 $("queueSearch").oninput=()=>{clearTimeout(queueTimer);st.listSeq++;queueTimer=setTimeout(safe(async()=>{st.page=0;await loadQueue();}),180);};
 $("overSearch").oninput=()=>{clearTimeout(searchTimer);st.searchSeq++;searchTimer=setTimeout(safe(search),160);};
 $("prev").onclick=safe(async()=>{st.page--;await loadQueue("");});

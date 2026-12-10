@@ -67,13 +67,13 @@ class Client:
         self.last = 0
         self.open = build_opener(HTTPCookieProcessor(CookieJar())).open if host == "shop.kz" else urlopen
 
-    def get(self, url):
+    def get(self, url, headers=None):
         check_host(url, self.host)
         for attempt in range(3):
             time.sleep(max(0, self.delay - (time.monotonic() - self.last)))
             self.last = time.monotonic()
             try:
-                request = Request(url, headers={"User-Agent": "OVER-CatalogCompare/1.0"})
+                request = Request(url, headers={"User-Agent": "OVER-CatalogCompare/1.0", **(headers or {})})
                 with self.open(request, timeout=25) as response:
                     check_host(response.url, self.host)
                     return response.read()

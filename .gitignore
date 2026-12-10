@@ -13,6 +13,7 @@
 !/work/*.cjs
 !/examples/over.json
 !/data/competitors.csv
+!/data/public-cache.zip
 !/outputs/almaty-arondite-starlinecomp.html
 !/outputs/Directshop-GreenPrice-пример.csv
 **/__pycache__/
