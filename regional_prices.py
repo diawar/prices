@@ -162,16 +162,6 @@ def regional_offers(catalog, rows, state, stock, work):
                 yield sku, city, offer
 
 
-def best_offers(catalog, rows, state, stock, work):
-    best = {}
-    for sku, city, offer in regional_offers(catalog, rows, state, stock, work):
-        city_offers = best.setdefault(sku, {})
-        current = city_offers.get(city)
-        if current is None or (offer["price"], current["checked"]) < (current["price"], offer["checked"]):
-            city_offers[city] = offer
-    return best
-
-
 def currency(amount):
     digits = f"{amount:,.2f}".replace(",", " ").replace(".", ",")
     return digits.removesuffix(",00") + " ₸"
@@ -182,13 +172,10 @@ def display_date(stamp):
 
 
 def competitor_price(offer):
-    if not offer:
-        return '<span class="regional-unavailable">Нет цены в наличии</span>'
-    stamp = offer["checked"]
+    amount = offer["price"] if offer["price"] is not None else offer["cash"]
     return (
         f'<a href="{escape(offer["url"], quote=True)}" target="_blank" rel="noopener noreferrer" class="link">'
-        f'<strong>{currency(offer["price"])}</strong><span>{escape(offer["seller"])}</span></a>'
-        f'<small class="sub">{display_date(stamp)}</small>'
+        f'<span>{escape(offer["seller"])}</span><strong>{currency(amount)}</strong></a>'
     )
 
 
@@ -223,56 +210,47 @@ def parity_price(observation, competitor):
             f'<small class="sub">Снизить на {currency(reduction)} · {percent} от P1</small></div>')
 
 
-def kaspi_comparison(quote, observation):
-    if quote is None:
-        return ""
-    if not quote:
-        return '<div class="regional-kaspi regional-unavailable">Kaspi · получение сегодня или завтра не найдено</div>'
-    net = quote["net"]
+def kaspi_details(quote):
     quoted = currency(quote["cash"])
-    link = escape(quote["url"], quote=True)
-    seller = escape(quote["seller"])
+    merchant = quote["merchant"] if quote["merchant"] != quote["seller"] else ""
     receipt = {"PICKUP": "Самовывоз", "TO_DOOR": "Доставка", "POSTOMAT": "Постомат", "EXPRESS": "Express"}
     day_label = "сегодня" if quote["receipt_date"] == quote["checked"] else "завтра"
-    method = f'{receipt[quote["method"]]} {day_label}'
+    method = " · ".join(filter(None, (merchant, f'{receipt[quote["method"]]} {day_label}')))
     if quote["fee"] and quote["method"] != "PICKUP":
         method += f" · доставка {currency(quote['fee'])}"
     checked = datetime.fromisoformat(quote["observed"]).strftime("%d.%m.%Y %H:%M")
-    if net is not None:
-        result = (f'Бонусная Kaspi <strong>{currency(net)}</strong>'
-                  f'<small class="sub">{quoted} − {currency(quote["bonus"])} бонусами Gold</small>')
-    else:
-        result = f'Kaspi <strong>{quoted}</strong><small class="sub">Бонус Gold не указан</small>'
-    return (f'<div class="regional-kaspi">{result}'
-            f'<small class="sub"><a href="{link}" class="link" target="_blank" rel="noopener noreferrer">'
-            f'{seller}</a> · {method}</small><small class="sub">Проверено {checked}</small>'
-            f'{price_difference(observation, net)}</div>')
+    bonus = (f'{quoted} − {currency(quote["bonus"])} бонусами Gold'
+             if quote["price"] is not None else "Цена без учёта бонуса · бонус Gold не указан")
+    return f'<small class="sub">{bonus}</small><small class="sub">{escape(method)} · {checked}</small>'
 
 
-def cell(sku, city, offer, observation, kaspi):
-    competing = offer["price"] if offer else None
+def cell(sku, city, offers, observation):
+    ordered = sorted(offers, key=lambda offer: (offer["price"] is None, offer["price"] or 0, offer["seller"]))
+    listed = []
+    for offer in ordered:
+        details = (kaspi_details(offer) if "merchant" in offer
+                   else f'<small class="sub">{display_date(offer["checked"])}</small>')
+        listed.append(f'<li class="regional-offer">{competitor_price(offer)}{details}'
+                      f'{price_difference(observation, offer["price"])}</li>')
+    comparison = ('<ul class="regional-offers">' + "".join(listed) + '</ul>' if listed
+                  else '<span class="regional-unavailable">Нет цены в наличии</span>')
     return (
         f'<td data-sku="{escape(sku, quote=True)}" data-city="{city}">'
-        '<div class="regional-comparison">'
-        '<div><span class="regional-label">Клубная OVER · P1</span>'
-        f'<div class="regional-club">{club_price(observation)}</div></div>'
-        '<div class="regional-offer"><span class="regional-label">Конкурент</span>'
-        f'{competitor_price(offer)}</div></div>'
-        f'<div class="regional-gap">{price_difference(observation, competing)}</div>'
-        f'{parity_price(observation, competing)}{kaspi_comparison(kaspi, observation)}</td>'
+        '<span class="regional-label">Клубная OVER · P1</span>'
+        f'<div class="regional-club">{club_price(observation)}</div>{comparison}'
+        f'{parity_price(observation, ordered[0]["price"] if ordered else None)}</td>'
     )
 
 
-def render_prices(params, catalog, best, club_prices, kaspi_quotes, template):
+def render_prices(params, catalog, offers, club_prices, template):
     query = (params.get("q") or "").strip()
     category = params.get("category") or ""
+    seller = params.get("seller") or ""
     needle = norm(query)
-    kaspi_mode = params.get("view") == "kaspi"
-    kaspi_city = params.get("city") if params.get("city") in CITIES else ""
-    if kaspi_mode:
-        listed = [sku for sku, matches in kaspi_quotes.items() if not kaspi_city or kaspi_city in matches]
-    else:
-        listed = catalog if needle else best
+    available_sellers = sorted(({name for sellers in offers.values() for name in sellers} | {seller}) - {""},
+                               key=str.casefold)
+    listed = (catalog if needle and not seller else
+              {sku for (sku, _), sellers in offers.items() if not seller or seller in sellers})
     categories = sorted({catalog[s].get("category") or "Без категории" for s in listed}, key=str.casefold)
     matches = []
     for sku in listed:
@@ -290,7 +268,6 @@ def render_prices(params, catalog, best, club_prices, kaspi_quotes, template):
     start = (page - 1) * PAGE_SIZE
     html_rows = []
     for sku, item, group in matches[start:start + PAGE_SIZE]:
-        offers = best.get(sku, {})
         title = escape(item.get("name") or item.get("article") or sku)
         over_url = product_url(item.get("url"))
         if over_url:
@@ -299,7 +276,8 @@ def render_prices(params, catalog, best, club_prices, kaspi_quotes, template):
         product = f'<th scope="row"><div>{title}</div><small class="sub">{escape(meta)}</small></th>'
         club = club_prices.get(sku)
         html_rows.append("<tr>" + product + "".join(
-            cell(sku, city, offers.get(city), club, kaspi_quotes.get(sku, {}).get(city)) for city in CITIES
+            cell(sku, city, [offer for name, offer in offers.get((sku, city), {}).items()
+                            if not seller or name == seller], club) for city in CITIES
         ) + "</tr>")
     if not html_rows:
         html_rows.append('<tr><td colspan="4" class="empty">По этим фильтрам товаров нет.</td></tr>')
@@ -307,31 +285,17 @@ def render_prices(params, catalog, best, club_prices, kaspi_quotes, template):
     for group in categories:
         selected = " selected" if group == category else ""
         category_options.append(f'<option value="{escape(group, quote=True)}"{selected}>{escape(group)}</option>')
+    seller_options = ['<option value="">Все продавцы</option>']
+    for name in available_sellers:
+        selected = " selected" if name == seller else ""
+        seller_options.append(f'<option value="{escape(name, quote=True)}"{selected}>{escape(name)}</option>')
     links = []
     for target, label in ((page - 1, "Назад"), (page + 1, "Дальше")):
         if 1 <= target <= page_count:
-            query_params = dict(q=query, category=category, page=target)
-            if kaspi_mode:
-                query_params["view"] = "kaspi"
-            if kaspi_city:
-                query_params["city"] = kaspi_city
+            query_params = dict(q=query, category=category, seller=seller, page=target)
             link = escape(urlencode(query_params), quote=True)
             links.append(f'<a class="button" href="/prices?{link}">{label}</a>')
     summary = f"{start+1}–{min(start+PAGE_SIZE,total)} из {total:,}".replace(",", " ") if total else "0 товаров"
-    filters = {key: val for key, val in (("q", query), ("category", category)) if val}
-    kaspi_scope = {"view": "kaspi"}
-    market_scope = {}
-    if kaspi_city:
-        kaspi_scope["city"] = kaspi_city
-        market_scope["city"] = kaspi_city
-    market_filters = market_scope | filters
-    market_url = "/prices" + ("?" + urlencode(market_filters) if market_filters else "")
-    kaspi_url = "/prices?" + urlencode(kaspi_scope | filters)
-    reset_url = "/prices?" + urlencode(kaspi_scope) if kaspi_mode else "/prices"
     return template.substitute(query=escape(query, quote=True), options="".join(category_options),
-                               rows="".join(html_rows), summary=summary, pages="".join(links),
-                               mode="kaspi" if kaspi_mode else "", city=kaspi_city,
-                               market_url=escape(market_url, quote=True), kaspi_url=escape(kaspi_url, quote=True),
-                               reset_url=escape(reset_url, quote=True),
-                               market_current="" if kaspi_mode else ' aria-current="page"',
-                               kaspi_current=' aria-current="page"' if kaspi_mode else "")
+                               sellers="".join(seller_options), rows="".join(html_rows),
+                               summary=summary, pages="".join(links))

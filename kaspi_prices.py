@@ -20,6 +20,7 @@ from catalog_parser import price
 
 DATABASE = "kaspi-bonus.sqlite"
 BASE = "https://kaspi.kz"
+SELLER = "Kaspi"
 CITY_IDS = {"almaty": "750000000", "astana": "710000000", "pavlodar": "551010000"}
 PAGE_SIZE = 50
 RECEIPT_METHODS = ("PICKUP", "TO_DOOR", "POSTOMAT", "EXPRESS")
@@ -168,6 +169,13 @@ def bonus_price(quote):
     if quote and quote.get("bonus") is not None:
         return quote["cash"] - quote["bonus"]
     return None
+
+
+def kaspi_offers(work, catalog, city=None):
+    for sku, cities in load_kaspi_quotes(work, unique_ids(work, catalog), city).items():
+        for region, quote in cities.items():
+            if quote:
+                yield sku, region, {**quote, "merchant": quote["seller"], "seller": SELLER, "price": quote["net"]}
 
 
 def refresh(work, catalog, categories, requested, cities, limit, *, existing_sample=False, force=False):

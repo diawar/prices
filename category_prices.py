@@ -32,12 +32,14 @@ def online_offers(catalog, rows, state, stock):
 
 
 def seller_offers(offers):
-    by_sku = defaultdict(dict)
-    for sku, offer in offers:
-        previous = by_sku[sku].get(offer["seller"])
-        if previous is None or (offer["checked"], -offer["price"]) > (previous["checked"], -previous["price"]):
-            by_sku[sku][offer["seller"]] = offer
-    return by_sku
+    grouped = defaultdict(dict)
+    for key, offer in offers:
+        previous = grouped[key].get(offer["seller"])
+        if previous is None or (offer["checked"], -(offer["price"] or offer.get("cash", 0))) > (
+            previous["checked"], -(previous["price"] or previous.get("cash", 0))
+        ):
+            grouped[key][offer["seller"]] = offer
+    return grouped
 
 
 def comparable_dates(left, right):
@@ -46,13 +48,12 @@ def comparable_dates(left, right):
 
 
 def category_samples(catalog, offers, *, club_prices=None, left="", right=""):
-    groups = defaultdict(lambda: {"total": 0, "available": 0, "pairs": []})
+    groups = defaultdict(lambda: {"total": 0, "pairs": []})
     for sku, sellers in offers.items():
         item = catalog[sku]
         if club_prices is not None:
             category = item.get("category") or "Без категории"
             groups[category]["total"] += 1
-            groups[category]["available"] += bool(sellers)
             saved = club_prices.get(sku)
             if not saved:
                 continue
@@ -141,7 +142,6 @@ def category_scope(params):
 
 def render_categories(params, catalog, offers, template, club_prices):
     comparing_stores, scope, scopes = category_scope(params)
-    kaspi_mode = params.get("view") == "kaspi"
     query = (params.get("q") or "").strip()
     sellers = sorted({seller for entries in offers.values() for seller in entries}, key=str.casefold)
     stores = {seller: seller for seller in sellers}
@@ -167,17 +167,17 @@ def render_categories(params, catalog, offers, template, club_prices):
         left_name = left
         count_heading = "Общие SKU"
     else:
+        seller = params.get("seller") or ""
+        if seller:
+            offers = {sku: {seller: entries[seller]} for sku, entries in offers.items() if seller in entries}
         groups = category_samples(catalog, offers, club_prices=club_prices)
-        fields = ""
+        fields = ('<label><span>Продавец</span><select name="seller">'
+                  + select_options({"": "Все продавцы"} | stores, seller) + '</select></label>')
         note = ("Клубная цена из P1 сравнивается с самым дешёвым предложением в наличии в городе. "
+                "Для Kaspi учитывается цена после бонуса Gold при получении сегодня или завтра. "
                 "«Снижение до паритета» — медианный процент от priceBonus среди SKU, по которым OVER дороже.")
         left_name = "OVER · P1"
         count_heading = "Сравнено / с конкурентом"
-        if kaspi_mode:
-            note = ("Среди предложений Kaspi с получением сегодня или завтра в выбранном городе берём минимальную цену "
-                    "товара и вычитаем бонус этого продавца за Kaspi Gold. "
-                    "В медиану входят только пары с подтверждённым бонусом. Стоимость доставки показана отдельно в карточке.")
-            count_heading = "Сравнено / доступно / проверено"
 
     displayed = [(name, sample) for name, sample in groups.items() if norm(query) in norm(name)]
     displayed.sort(key=lambda item: (-len(item[1]["pairs"]), -item[1]["total"], item[0].casefold()))
@@ -187,14 +187,12 @@ def render_categories(params, catalog, offers, template, club_prices):
         title = escape(name)
         if not comparing_stores:
             raw_query = dict(category=name)
-            if kaspi_mode:
-                raw_query.update(view="kaspi", city=scope)
+            if seller:
+                raw_query["seller"] = seller
             category_query = escape(urlencode(raw_query), quote=True)
             title = f'<a href="/prices?{category_query}" class="link">{title}</a>'
         example = example_links(pairs, catalog, left_name) if pairs else ""
         size = str(len(pairs)) if comparing_stores else f"{len(pairs)} / {total}"
-        if kaspi_mode:
-            size = f'{len(pairs)} / {group["available"]} / {total}'
         rows.append(f'<tr><th scope="row">{title}{example}</th><td>{size}</td>'
                     f'{summary_cells(pairs, not comparing_stores)}</tr>')
     if not rows:
@@ -203,7 +201,7 @@ def render_categories(params, catalog, offers, template, club_prices):
 
     total = sum(len(sample["pairs"]) for _, sample in displayed)
     view_urls = {}
-    for view in ("market", "stores", "kaspi"):
+    for view in ("market", "stores"):
         filters = {"view": view} if view != "market" else {}
         if query:
             filters["q"] = query
@@ -214,14 +212,13 @@ def render_categories(params, catalog, offers, template, club_prices):
     return template.substitute(
         rows="".join(rows), scopes=select_options(scopes, scope), count_heading=count_heading,
         query=escape(query, quote=True), fields=fields, note=escape(note), total=f"{total:,}".replace(",", " "),
-        view="kaspi" if kaspi_mode else "stores" if comparing_stores else "market",
+        view="stores" if comparing_stores else "market",
         parity_col="" if comparing_stores else '<col class="category-parity">',
         parity_heading="" if comparing_stores else '<th scope="col">Снижение до паритета</th>',
         table_mode="" if comparing_stores else " category-table-parity",
-        market_current="" if comparing_stores or kaspi_mode else ' aria-current="page"',
+        market_current="" if comparing_stores else ' aria-current="page"',
         stores_current=' aria-current="page"' if comparing_stores else "",
-        kaspi_current=' aria-current="page"' if kaspi_mode else "",
         kaspi_refresh=('<button type="button" id="kaspiRefresh">Обновить цены Kaspi</button>'
-                       '<span id="kaspiRefreshStatus" class="sub" role="status"></span>') if kaspi_mode else "",
+                       '<span id="kaspiRefreshStatus" class="sub" role="status"></span>') if scope in CITY_OPTIONS else "",
         **view_urls,
     )

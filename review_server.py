@@ -12,6 +12,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from itertools import chain
 from pathlib import Path
 from string import Template
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -19,10 +20,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from article_match import ArticleIndex, code, is_board_shop_code
 from catalog_parser import FIELDS, HOSTS, SHOPS
 from category_prices import category_scope, online_offers, render_categories, seller_offers
-from kaspi_prices import CITY_IDS, load_kaspi_quotes, refresh as refresh_kaspi, unique_ids
+from kaspi_prices import CITY_IDS, kaspi_offers, refresh as refresh_kaspi
 from p1_club_prices import load_club_prices
 from price_watch import PriceWatch, select_targets
-from regional_prices import best_offers, regional_offers, render_prices
+from regional_prices import regional_offers, render_prices
 from whitewind_stock import STOCK_FIELDS, StockChecks, read_stock, stock_columns
 
 ROOT = Path(__file__).resolve().parent
@@ -263,16 +264,19 @@ class Desk:
             writer.writerow({k:("'"+v if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")) else v) for k,v in rec.items()})
         return stream.getvalue().encode("utf-8-sig")
 
+    def city_offers(self, stock, scope=None):
+        work = self.whitewind_stock.cache.parent
+        shops = regional_offers(self.catalog, self.rows.values(), self.state, stock, work)
+        return chain((row for row in shops if scope is None or row[1] == scope),
+                     kaspi_offers(work, self.catalog, scope))
+
     def prices(self, params):
         self.sync()
         stock = read_stock(self.whitewind_stock.cache)
-        offers = best_offers(self.catalog, self.rows.values(), self.state, stock,
-                             self.whitewind_stock.cache.parent)
+        offers = seller_offers(((sku, city), offer) for sku, city, offer in self.city_offers(stock))
         template = Template((ROOT / "review_ui" / "prices.html").read_text(encoding="utf-8"))
-        work = self.whitewind_stock.cache.parent
-        prices = load_club_prices(work)
-        kaspi = load_kaspi_quotes(work, unique_ids(work, self.catalog))
-        return render_prices(params, self.catalog, offers, prices, kaspi, template).encode("utf-8")
+        prices = load_club_prices(self.whitewind_stock.cache.parent)
+        return render_prices(params, self.catalog, offers, prices, template).encode("utf-8")
 
     def monitor_prices(self, action):
         if action in {"start", "check"} and not self.price_watch.has_sample():
@@ -284,25 +288,12 @@ class Desk:
         self.sync()
         comparing_stores, scope, _ = category_scope(params)
         work = self.whitewind_stock.cache.parent
-        if params.get("view") == "kaspi":
-            observed = load_kaspi_quotes(work, unique_ids(work, self.catalog), scope)
-            offers = {}
-            for sku, cities in observed.items():
-                quote = cities[scope]
-                offers[sku] = {}
-                if quote:
-                    offers[sku]["Kaspi"] = {**quote, "price": quote["net"], "seller": "Kaspi · " + quote["seller"]}
+        stock = read_stock(self.whitewind_stock.cache)
+        if scope == "online":
+            quotes = online_offers(self.catalog, self.rows.values(), self.state, stock)
         else:
-            stock = read_stock(self.whitewind_stock.cache)
-            if scope == "online":
-                quotes = online_offers(self.catalog, self.rows.values(), self.state, stock)
-            else:
-                quotes = (
-                    (sku, offer) for sku, city, offer in regional_offers(
-                        self.catalog, self.rows.values(), self.state, stock, work
-                    ) if city == scope
-                )
-            offers = seller_offers(quotes)
+            quotes = ((sku, offer) for sku, _, offer in self.city_offers(stock, scope))
+        offers = seller_offers((sku, offer) for sku, offer in quotes if offer["price"] is not None)
         template = Template((ROOT / "review_ui" / "price_categories.html").read_text(encoding="utf-8"))
         prices = {} if comparing_stores else load_club_prices(work)
         return render_categories(params, self.catalog, offers, template, prices).encode("utf-8")
@@ -399,11 +390,6 @@ class Handler(BaseHTTPRequestHandler):
             if path.path == "/updates":
                 page = (ROOT / "review_ui" / "updates.html").read_bytes()
                 return self.reply(app_page(page, "updates"), "text/html; charset=utf-8")
-            if path.path=="/almaty":
-                report = ROOT / "outputs/almaty-arondite-starlinecomp.html"
-                if report.exists():
-                    return self.reply(report.read_bytes(),"text/html; charset=utf-8")
-                return self.reply({"error":"Сравнение ещё не собрано"},status=404)
             if path.path == "/":
                 page = (ROOT / "review_ui" / "index.html").read_bytes()
                 return self.reply(app_page(page, "matching"), "text/html; charset=utf-8")

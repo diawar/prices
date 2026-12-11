@@ -9,20 +9,15 @@
 <body>
   <!-- site-header -->
   <main class="regional-main">
-    <div class="headline"><h1>Цены по городам</h1><a class="link" href="/almaty" target="_blank" rel="noopener">Архив Алматы ↗</a></div>
-    <nav class="view-tabs" aria-label="Вид таблицы цен">
-      <a href="$market_url"$market_current>Все предложения</a>
-      <a href="$kaspi_url"$kaspi_current>Kaspi по товарам</a>
-    </nav>
+    <h1>Цены по городам</h1>
     <p class="regional-note">Клубная OVER берётся из P1. Для Kaspi берём самое дешёвое предложение с получением сегодня или завтра в этом городе и вычитаем бонус за Kaspi Gold. Если доставка платная, её стоимость показана отдельно.</p>
     <section class="panel" aria-label="Сравнение цен">
       <form class="regional-filters" action="/prices" method="get">
-        <input type="hidden" name="view" value="$mode">
-        <input type="hidden" name="city" value="$city">
         <label><span>Поиск</span><input name="q" value="$query" placeholder="Название, артикул или SKU OVER"></label>
         <label><span>Категория</span><select name="category">$options</select></label>
+        <label><span>Продавец</span><select name="seller">$sellers</select></label>
         <button type="submit">Найти</button>
-        <a class="link" href="$reset_url">Сбросить</a>
+        <a class="link" href="/prices">Сбросить</a>
       </form>
       <div class="regional-scroll" tabindex="0" aria-label="Таблица цен">
         <table class="regional-table">
