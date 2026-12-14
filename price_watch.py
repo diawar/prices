@@ -1,5 +1,6 @@
 """Track retail price changes on a fixed sample of seller cards."""
 
+import json
 import logging
 import sqlite3
 import time
@@ -7,18 +8,21 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from threading import Event, Lock, Thread
 from urllib.error import HTTPError
 
 from lxml import etree
 
-from catalog_parser import HOSTS, SHOPS, Client, check_host, clean, price, read_card
+from catalog_parser import HOSTS, SHOPS, CardRemoved, Client, check_host, clean, price, read_card
 
 
 CHECK_INTERVAL = 15 * 60
 SAMPLE_SIZE = 12
+HISTORY_DAYS = 7
+WATCH_SHOPS = {**SHOPS, "dns": "DNS · Алматы"}
+WATCH_HOSTS = HOSTS
 PRIORITY_GROUPS = (
     "Ноутбуки", "Моноблоки", "Твердотельные диски (SSD)", "Материнские платы", "Процессоры",
     "Видеокарты", "Оперативная память", "Смартфоны", "Мыши", "Клавиатуры", "Маршрутизаторы", "Мониторы",
@@ -117,13 +121,19 @@ def public_price(rows, target):
 
 
 def check_shop(shop, targets):
-    client = Client(HOSTS[shop], delay=1.2)
+    client = Client(WATCH_HOSTS[shop], delay=1.2)
     observed = []
     failures = []
     consecutive = 0
     for target in targets:
         try:
-            amount = public_price(read_card(client, shop, target.url), target)
+            rows = read_card(client, shop, target.url)
+            if shop == "sulpak":
+                rows = [row for row in rows if row["availability"] == "InStock"]
+            amount = public_price(rows, target)
+        except CardRemoved:
+            failures.append("Карточка снята с витрины")
+            consecutive = 0
         except HTTPError as error:
             failures.append(f"HTTP {error.code}")
             consecutive += 1
@@ -139,6 +149,29 @@ def check_shop(shop, targets):
         if consecutive >= 3:
             break
     return observed, failures
+
+
+def record_round(db, shop, targets, observed, failures, started, *, unavailable=0):
+    changes = 0
+    with db:
+        for target, amount, detected in observed:
+            if target.checked and Decimal(amount) != Decimal(target.amount):
+                db.execute("""INSERT INTO changes
+                    (shop,url,name,category,article,old_amount,new_amount,previous_at,detected_at)
+                    VALUES (?,?,?,?,?,?,?,?,?)""",
+                           (shop, target.url, target.name, target.category, target.article,
+                            target.amount, amount, target.checked, detected))
+                changes += 1
+            db.execute("UPDATE targets SET amount=?, checked=? WHERE shop=? AND url=?",
+                       (amount, detected, shop, target.url))
+        successful = len(observed) + unavailable
+        skipped = len(targets) - successful - len(failures)
+        db.execute("INSERT INTO rounds VALUES (?,?,?,?,?,?)",
+                   (started, shop, successful, changes, len(failures), skipped))
+        issue = failures[-1] if failures else f"Нет в наличии · {unavailable}" if unavailable else ""
+        db.execute("INSERT OR REPLACE INTO shops VALUES (?,?,?,?,?,?,?)",
+                   (shop, checked_at(), successful, changes, len(failures), skipped, issue))
+    return changes
 
 
 class PriceWatch:
@@ -159,6 +192,11 @@ class PriceWatch:
                 CREATE TABLE IF NOT EXISTS shops (
                     shop TEXT PRIMARY KEY, checked TEXT NOT NULL, successful INTEGER NOT NULL,
                     changed INTEGER NOT NULL, failed INTEGER NOT NULL, skipped INTEGER NOT NULL, issue TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS rounds (
+                    started_at TEXT NOT NULL, shop TEXT NOT NULL, successful INTEGER NOT NULL,
+                    changed INTEGER NOT NULL, failed INTEGER NOT NULL, skipped INTEGER NOT NULL,
+                    PRIMARY KEY(started_at, shop)
                 );
                 CREATE TABLE IF NOT EXISTS changes (
                     id INTEGER PRIMARY KEY, shop TEXT NOT NULL, url TEXT NOT NULL, name TEXT NOT NULL,
@@ -213,16 +251,22 @@ class PriceWatch:
         with closing(self.connect()) as db:
             tracked = dict(db.execute("SELECT shop, COUNT(*) FROM targets GROUP BY shop"))
             states = {row["shop"]: dict(row) for row in db.execute("SELECT * FROM shops")}
+            since = (datetime.now(timezone.utc) - timedelta(days=HISTORY_DAYS)).isoformat(timespec="seconds")
+            history = {row["shop"]: dict(row) for row in db.execute("""
+                SELECT shop, COUNT(*) AS rounds, SUM(changed > 0) AS changing_rounds,
+                    SUM(failed > 0 OR skipped > 0) AS incomplete_rounds, MIN(started_at) AS tracking_since
+                FROM rounds WHERE started_at >= ? GROUP BY shop
+            """, (since,))}
             changes = [dict(row) for row in db.execute("SELECT * FROM changes ORDER BY id DESC LIMIT 100")]
             latest = {row["shop"]: row["stamp"] for row in
                       db.execute("SELECT shop, MAX(detected_at) AS stamp FROM changes GROUP BY shop")}
         shops = [
-            {**states.get(shop, {}), "shop": shop, "name": name, "tracked": tracked.get(shop, 0),
+            {**states.get(shop, {}), **history.get(shop, {}), "shop": shop, "name": name, "tracked": tracked.get(shop, 0),
              "last_change": latest.get(shop, "")}
-            for shop, name in SHOPS.items()
+            for shop, name in WATCH_SHOPS.items()
         ]
         for change in changes:
-            change["seller"] = SHOPS[change["shop"]]
+            change["seller"] = WATCH_SHOPS[change["shop"]]
         return dict(enabled=enabled, running=running, problem=problem, shops=shops, changes=changes,
                     next_in=max(0, round(next_run - time.monotonic())) if enabled and not running else None)
 
@@ -252,32 +296,18 @@ class PriceWatch:
                     self.next_run = time.monotonic() + CHECK_INTERVAL
 
     def check(self):
+        started = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         grouped = defaultdict(list)
         with closing(self.connect()) as db:
-            for row in db.execute("SELECT * FROM targets ORDER BY shop, category, url"):
+            for row in db.execute("SELECT * FROM targets WHERE shop != 'dns' ORDER BY shop, category, url"):
                 target = Target(**dict(row))
-                check_host(target.url, HOSTS[target.shop])
+                check_host(target.url, WATCH_HOSTS[target.shop])
                 grouped[target.shop].append(target)
-            with ThreadPoolExecutor(max_workers=len(SHOPS)) as pool:
+            with ThreadPoolExecutor(max_workers=len(WATCH_HOSTS)) as pool:
                 jobs = {pool.submit(check_shop, shop, targets): shop for shop, targets in grouped.items()}
                 for job in as_completed(jobs):
                     shop = jobs[job]
                     observed, failures = job.result()
-                    changes = 0
-                    with db:
-                        for target, amount, detected in observed:
-                            if target.checked and Decimal(amount) != Decimal(target.amount):
-                                db.execute("""INSERT INTO changes
-                                    (shop,url,name,category,article,old_amount,new_amount,previous_at,detected_at)
-                                    VALUES (?,?,?,?,?,?,?,?,?)""",
-                                    (shop, target.url, target.name, target.category, target.article,
-                                     target.amount, amount, target.checked, detected))
-                                changes += 1
-                            db.execute("UPDATE targets SET amount=?, checked=? WHERE shop=? AND url=?",
-                                       (amount, detected, shop, target.url))
-                        skipped = len(grouped[shop]) - len(observed) - len(failures)
-                        db.execute("INSERT OR REPLACE INTO shops VALUES (?,?,?,?,?,?,?)",
-                                   (shop, checked_at(), len(observed), changes, len(failures), skipped,
-                                    failures[-1] if failures else ""))
+                    record_round(db, shop, grouped[shop], observed, failures, started)
             with db:
                 db.execute("INSERT OR REPLACE INTO settings VALUES ('last_round', ?)", (checked_at(),))

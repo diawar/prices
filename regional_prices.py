@@ -45,6 +45,8 @@ def city_stock(row, stock):
         return tuple(city for city in CITIES if statuses[f"stock_{city}"] == AVAILABLE)
     if norm(row.get("availability")) not in {"в наличии", "instock"}:
         return ()
+    if row["shop"] == "sulpak":
+        return ("almaty",)
     note = norm(row.get("pickup_note"))
     if row["shop"] == "arondite" and ALMATY_STOCK.search(note):
         return ("almaty",)
@@ -123,8 +125,9 @@ def dated_checks(work):
             yield str(item.get("sku", "")), "pavlodar", "2026-12-08", item.get("article"), offer
 
 
-def regional_offers(catalog, rows, state, stock, work):
+def regional_offers(catalog, rows, state, stock, work, removed_urls=()):
     whitewind_matches = {}
+    removed = {(urlsplit(url).netloc.removeprefix("www."), urlsplit(url).path.rstrip("/")) for url in removed_urls}
 
     for sku, city, checked, article, row in dated_checks(work):
         item = catalog.get(sku)
@@ -135,6 +138,9 @@ def regional_offers(catalog, rows, state, stock, work):
         seller = row.get("seller")
         if not (url and amount and seller):
             continue
+        address = urlsplit(url)
+        if (address.netloc.removeprefix("www."), address.path.rstrip("/")) in removed:
+            continue
         if seller == "Белый Ветер":
             parts = urlsplit(url)
             if parts.hostname == "shop.kz" and parts.path.startswith("/offer/"):
@@ -142,7 +148,7 @@ def regional_offers(catalog, rows, state, stock, work):
             continue
         yield sku, city, dict(price=Decimal(amount), seller=seller, url=url, checked=checked)
     for row in rows:
-        if row["shop"] not in {"whitewind", "arondite", "directshop"}:
+        if row["shop"] not in {"whitewind", "arondite", "directshop", "sulpak"}:
             continue
         status, sku, _ = state(row)
         if (status == "pending" and row["shop"] == "whitewind"
@@ -173,9 +179,12 @@ def display_date(stamp):
 
 def competitor_price(offer):
     amount = offer["price"] if offer["price"] is not None else offer["cash"]
+    label = f'<span>{escape(offer["seller"])}</span><strong>{currency(amount)}</strong>'
+    if not offer["url"]:
+        return label
     return (
         f'<a href="{escape(offer["url"], quote=True)}" target="_blank" rel="noopener noreferrer" class="link">'
-        f'<span>{escape(offer["seller"])}</span><strong>{currency(amount)}</strong></a>'
+        f'{label}</a>'
     )
 
 
@@ -214,7 +223,7 @@ def kaspi_details(quote):
     quoted = currency(quote["cash"])
     merchant = quote["merchant"] if quote["merchant"] != quote["seller"] else ""
     receipt = {"PICKUP": "Самовывоз", "TO_DOOR": "Доставка", "POSTOMAT": "Постомат", "EXPRESS": "Express"}
-    day_label = "сегодня" if quote["receipt_date"] == quote["checked"] else "завтра"
+    day_label = "сегодня" if quote["receipt_date"] == datetime.now(AS_OF_ZONE).date().isoformat() else "завтра"
     method = " · ".join(filter(None, (merchant, f'{receipt[quote["method"]]} {day_label}')))
     if quote["fee"] and quote["method"] != "PICKUP":
         method += f" · доставка {currency(quote['fee'])}"
@@ -230,6 +239,8 @@ def cell(sku, city, offers, observation):
     for offer in ordered:
         details = (kaspi_details(offer) if "merchant" in offer
                    else f'<small class="sub">{display_date(offer["checked"])}</small>')
+        if offer.get("catalog_only"):
+            details += '<small class="sub">Цена каталога · наличие не проверено</small>'
         listed.append(f'<li class="regional-offer">{competitor_price(offer)}{details}'
                       f'{price_difference(observation, offer["price"])}</li>')
     comparison = ('<ul class="regional-offers">' + "".join(listed) + '</ul>' if listed
@@ -242,7 +253,7 @@ def cell(sku, city, offers, observation):
     )
 
 
-def render_prices(params, catalog, offers, club_prices, template):
+def render_prices(params, catalog, offers, club_prices, template, kaspi_progress=None, *, special_prices=None):
     query = (params.get("q") or "").strip()
     category = params.get("category") or ""
     seller = params.get("seller") or ""
@@ -267,6 +278,7 @@ def render_prices(params, catalog, offers, club_prices, template):
     page = min(max(1, int(params.get("page", 1))), page_count)
     start = (page - 1) * PAGE_SIZE
     html_rows = []
+    special_prices = special_prices or {}
     for sku, item, group in matches[start:start + PAGE_SIZE]:
         title = escape(item.get("name") or item.get("article") or sku)
         over_url = product_url(item.get("url"))
@@ -275,12 +287,16 @@ def render_prices(params, catalog, offers, club_prices, template):
         meta = " · ".join(filter(None, (item.get("article"), f"SKU {sku}", group)))
         product = f'<th scope="row"><div>{title}</div><small class="sub">{escape(meta)}</small></th>'
         club = club_prices.get(sku)
-        html_rows.append("<tr>" + product + "".join(
+        special = special_prices.get(sku)
+        special_cell = ('<td class="regional-special" data-special>'
+                        + (f'<strong>{currency(special[0])}</strong><small class="sub">{display_date(special[1])}</small>'
+                           if special else '<span class="regional-unavailable">—</span>') + '</td>')
+        html_rows.append("<tr>" + product + special_cell + "".join(
             cell(sku, city, [offer for name, offer in offers.get((sku, city), {}).items()
                             if not seller or name == seller], club) for city in CITIES
         ) + "</tr>")
     if not html_rows:
-        html_rows.append('<tr><td colspan="4" class="empty">По этим фильтрам товаров нет.</td></tr>')
+        html_rows.append('<tr><td colspan="5" class="empty">По этим фильтрам товаров нет.</td></tr>')
     category_options = ['<option value="">Все категории</option>']
     for group in categories:
         selected = " selected" if group == category else ""
@@ -296,6 +312,12 @@ def render_prices(params, catalog, offers, club_prices, template):
             link = escape(urlencode(query_params), quote=True)
             links.append(f'<a class="button" href="/prices?{link}">{label}</a>')
     summary = f"{start+1}–{min(start+PAGE_SIZE,total)} из {total:,}".replace(",", " ") if total else "0 товаров"
+    coverage = ""
+    if kaspi_progress and kaspi_progress[0]:
+        total_cards, checked_cards = kaspi_progress
+        parts = [f"{names[0]} {checked_cards.get(city, 0):,} из {total_cards:,}".replace(",", " ")
+                 for city, names in CITIES.items()]
+        coverage = '<p class="regional-note">Проверено карточек Kaspi сегодня · ' + " · ".join(parts) + '</p>'
     return template.substitute(query=escape(query, quote=True), options="".join(category_options),
                                sellers="".join(seller_options), rows="".join(html_rows),
-                               summary=summary, pages="".join(links))
+                               summary=summary, pages="".join(links), kaspi_coverage=coverage)

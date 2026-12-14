@@ -5,7 +5,7 @@ import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlsplit
 
@@ -54,8 +54,10 @@ def read_stock(cache, path=None):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='whitewind_stock'").fetchone():
             return {}, {}
         clause, args = (" WHERE path=?", (path,)) if path is not None else ("", ())
+        cutoff = (datetime.now(timezone.utc)-timedelta(hours=48)).isoformat()
         rows = {(product, city): (available, checked) for product, city, available, checked in
-                db.execute("SELECT path,city,available,checked FROM whitewind_stock" + clause, args)}
+                db.execute("SELECT path,city,available,checked FROM whitewind_stock" + clause, args)
+                if checked >= cutoff}
         scans = dict(db.execute("SELECT city,started FROM whitewind_stock_scan"))
         return rows, scans
 
@@ -73,7 +75,8 @@ def stock_columns(row, snapshot):
             result[field] = UNLISTED
         elif row.get(field) in (AVAILABLE, UNLISTED):
             result[field] = row[field]
-        elif city == "almaty" and row.get("availability") == "В наличии в Алматы":
+        elif city == "almaty" and row.get("availability") == "В наличии в Алматы" and (
+                row.get("checked_utc") or stock_time()) >= (datetime.now(timezone.utc)-timedelta(hours=48)).isoformat():
             result[field] = AVAILABLE
         else:
             result[field] = UNCHECKED
@@ -209,7 +212,7 @@ def scan_city(cache, city, paths, complete, delay):
                 last = max(last, max_page)
                 page += 1
             print(city, section, len(seen), flush=True)
-        if complete and not failures:
+        if complete and not failures and seen:
             with db:
                 db.execute("""
                     INSERT INTO whitewind_stock_scan VALUES(?,?,?)
@@ -227,11 +230,15 @@ def main():
     args = cli.parse_args()
     if args.delay < .8:
         cli.error("Минимальный интервал между запросами в одной сессии — 0,8 с")
-    root = etree.fromstring(Client(HOST, args.delay).get(BASE + "/sitemapcity.xml"),
+    refresh_cities(args.cache, args.delay, args.category)
+
+
+def refresh_cities(cache, delay=1.5, category=None):
+    root = etree.fromstring(Client(HOST, delay).get(BASE + "/sitemapcity.xml"),
                             parser=etree.XMLParser(resolve_entities=False, no_network=True))
     sitemap = {urlsplit(url).path for url in root.xpath('//*[local-name()="loc"]/text()')
                if urlsplit(url).hostname == HOST}
-    wanted = tuple(args.category or ())
+    wanted = tuple(category or ())
     jobs = {}
     for city in CITIES:
         categories = [path for path in sitemap if re.fullmatch(rf"/{city}/offers/[^/]+/", path)]
@@ -242,7 +249,7 @@ def main():
         if not categories:
             raise ValueError(f"В карте сайта нет указанных категорий: {city}")
     with ThreadPoolExecutor(len(CITIES)) as pool:
-        tasks = [pool.submit(scan_city, args.cache, city, jobs[city], not wanted, args.delay)
+        tasks = [pool.submit(scan_city, cache, city, jobs[city], not wanted, delay)
                  for city in CITIES]
         for task in tasks:
             task.result()

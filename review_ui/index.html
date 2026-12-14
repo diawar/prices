@@ -11,6 +11,12 @@
     <input id="file" type="file" accept=".csv,text/csv" hidden>
   </div>
 </div>
+<section id="matchProgress" class="match-progress" role="status" aria-live="polite">
+  <strong id="matchPhase">Загрузка каталога…</strong>
+  <span id="matchTotals"></span>
+  <span id="matchTime"></span>
+  <a href="/updates#discoveryPanel">Сбор по магазинам ↗</a>
+</section>
 <nav class="statuses" id="statuses" aria-label="Статус сопоставления"></nav>
 <div class="workspace">
 <aside class="panel sidebar"><div class="panelhead"><h2>Очередь товаров</h2><span class="total" id="total"></span></div>

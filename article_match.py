@@ -17,6 +17,10 @@ def distinctive(s):
     return len(s) >= 5 and any(c.isdigit() for c in s) and (any(c.isalpha() for c in s) or len(s) >= 8)
 
 
+TITLE_PART = re.compile(r"(?<![\w./#+_-])[a-z0-9]+(?:[./#+_-][a-z0-9]+)*(?![\w./#+_-])")
+TITLE_MATCH_SHOPS = {"directshop", "forcecom", "starlinecomp", "sulpak", "greenprice", "whitewind", "arondite"}
+
+
 def brand(s):
     value = re.sub(r"[\s.\-]", "", norm(s))
     return "hp" if value in {"hewlettpackard", "hpinc"} else value
@@ -377,6 +381,42 @@ class ArticleIndex:
         return matches
 
     def compare(self, row):
+        result = self.compare_article(row)
+        if result.get("match") not in {"Нет артикула производителя", "Нет точного артикула в OVER"}:
+            return result
+        article = norm(row.get("article"))
+        if (row.get("shop") not in TITLE_MATCH_SHOPS or not brand(row.get("brand"))
+                or (article and (not article.isdecimal() or article != norm(row.get("shop_sku"))))
+                or is_cartridge(row) or is_chip(row)):
+            return result
+        return self.compare_title_part(row) or result
+
+    def compare_title_part(self, row):
+        maker = brand(row.get("brand"))
+        title = re.split(r"\b(?:для|совместим\w*|for)\b", norm(row.get("name")), maxsplit=1)[0]
+        matches = {}
+        parts = set(TITLE_PART.findall(title))
+        # A model in parentheses or square brackets can include spaces.
+        parts.update(norm(v) for v in re.findall(r"[\[(]([^()\[\]]{5,48})[\])]", title))
+        for part in parts:
+            if not distinctive(code(part)):
+                continue
+            for sku in self.literal.get(part, ()) or self.parts.get(code(part), ()):
+                item = self.catalog[sku]
+                if brand(item.get("brand")) != maker or is_chip(item) or is_cartridge(item):
+                    continue
+                if part not in self.literal and not same_type(title,item.get("name")):
+                    continue
+                match = self.compare_article(dict(row, article=item.get("article")))
+                if match.get("over_sku") == sku:
+                    matches[sku] = match
+        if len(matches) == 1:
+            return dict(next(iter(matches.values())), match="Полный артикул в названии и бренд")
+        if matches:
+            return self.review("В названии найдено несколько артикулов OVER", matches)
+        return None
+
+    def compare_article(self, row):
         article = "" if is_board_shop_code(row) else row.get("article") or ""
         fields, titles = self.lookup(article)
         if is_chip(row):

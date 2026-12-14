@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Over Club Price · DNS Алматы",
+  "version": "1.0.0",
+  "description": "Проверка розничных цен DNS Алматы для локального Over Club Price.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs4S/9ann9O+DSsTHvbMuRHlV/CmVrUdK3P7+6CmHSRF7B2n7Uyuk1OUpJjoFEpto+JIegvvNeMHvYdJ/veSMWimLOimdu5blYLAj+KqJFMi4X0iNsSyQb01L+hWQgmtzkEGiQZrms2TT6Sml4VaIhbm7Y/FQKfIhTGKvQXRRF6yD1bnSvDtJdqc8rMKIbnbi8C0WZu4T0+gn6XHbTvlSmG1/FiRPWMsg+DxJjEKFH7iTGYWdbTqUWvfNfhHXk8iqVQkDZA3QE6n/E3sp8gpFJnpyrDm3zmVWPMl9gGnkHeNO2l8NmN8MKomzFfLZgD3jUEMDpNKzgQgJC3ZuixDxsQIDAQAB",
+  "permissions": ["alarms", "scripting"],
+  "host_permissions": ["https://www.dns-shop.kz/*", "http://127.0.0.1/*"],
+  "background": {"service_worker": "worker.js"}
+}

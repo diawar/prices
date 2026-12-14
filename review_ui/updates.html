@@ -17,17 +17,56 @@
         <button id="watchRun" class="primary" type="button" disabled>Проверить сейчас</button>
       </div>
     </div>
-    <p class="regional-note">Наблюдение проверяет до 12 сопоставленных карточек каждого магазина раз в 15 минут, пока приложение запущено. Полное обновление прайсов пока без расписания.</p>
+    <p class="regional-note">Наблюдение проверяет до 12 карточек каждого магазина примерно раз в 15 минут.</p>
     <p class="watch-status" id="watchStatus" role="status">Загрузка наблюдения…</p>
+
+    <section class="panel watch-history" aria-label="DNS Алматы">
+      <div class="panelhead">
+        <h2>DNS Алматы</h2>
+        <div class="actions">
+          <button id="dnsCatalogRun" type="button" disabled>Запустить парсер DNS</button>
+          <button id="dnsCatalogImport" type="button" disabled>Импортировать ZIP</button>
+          <input id="dnsCatalogFile" type="file" accept=".zip,application/zip" hidden>
+        </div>
+      </div>
+      <p class="category-note" id="dnsCatalogStatus" role="status">Загрузка статуса DNS…</p>
+    </section>
 
     <section class="panel" aria-label="Проверки магазинов">
       <div class="panelhead"><h2>Магазины</h2></div>
       <div class="regional-scroll" tabindex="0" aria-label="Статус проверок магазинов">
         <table class="regional-table watch-table">
-          <thead><tr><th scope="col">Магазин</th><th scope="col">Проверено / в выборке</th>
+          <thead><tr><th scope="col">Магазин</th><th scope="col">В наличии с ценой</th><th scope="col">Связано с OVER</th><th scope="col">Проверено / в выборке</th>
             <th scope="col">Изменилось за проверку</th><th scope="col">Последняя проверка</th>
-            <th scope="col">Последнее изменение</th><th scope="col">Ошибки проверки</th></tr></thead>
-          <tbody id="watchShops"><tr><td colspan="6" class="empty">Загрузка статуса…</td></tr></tbody>
+            <th scope="col">Последнее изменение</th><th scope="col">С изменениями / всего за 7 дней</th>
+            <th scope="col">Ошибки проверки</th></tr></thead>
+          <tbody id="watchShops"><tr><td colspan="9" class="empty">Загрузка статуса…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel watch-history" aria-label="Поиск новых товаров" id="discoveryPanel" hidden>
+      <div class="panelhead"><h2>Поиск новых товаров</h2></div>
+      <p class="category-note">Ссылки считаются за текущий или последний обход. Добавлено за сутки — карточки, впервые загруженные этим сборщиком, включая старые пропуски. Новые ссылки ещё не проверены на наличие и цену. Ошибки входят в обе очереди и проверяются повторно.</p>
+      <div class="regional-scroll" tabindex="0" aria-label="Обход каталогов">
+        <table class="regional-table watch-table">
+          <thead><tr><th scope="col">Магазин</th><th scope="col">Статус</th><th scope="col">Ссылок</th>
+            <th scope="col">Добавлено за сутки</th><th scope="col">Новые ссылки в очереди</th><th scope="col">Повторная проверка</th><th scope="col">Из них с ошибкой</th>
+            <th scope="col">Последний полный обход</th><th scope="col">Следующий обход</th></tr></thead>
+          <tbody id="discoverySources"></tbody>
+        </table>
+      </div>
+      <p class="category-note">Kaspi проверяется по новым sku_kaspi после обновления P1. Для DNS Алматы новые товары определяются по UID при получении полной выгрузки.</p>
+    </section>
+
+    <section class="panel watch-history" aria-label="Ежедневное обновление">
+      <div class="panelhead"><h2>Ежедневное обновление</h2></div>
+      <p class="category-note" id="dailyStatus" role="status">Загрузка расписания…</p>
+      <p class="category-note" id="p1ConnectionStatus" role="status" hidden></p>
+      <div class="regional-scroll" tabindex="0" aria-label="Статус ежедневного обновления">
+        <table class="regional-table watch-table">
+          <thead><tr><th scope="col">Источник</th><th scope="col">Статус</th><th scope="col">Результат</th></tr></thead>
+          <tbody id="dailySources"></tbody>
         </table>
       </div>
     </section>

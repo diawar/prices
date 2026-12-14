@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "scripts": {
+    "start": "electron main.cjs",
+    "test": "node test.cjs",
+    "status": "node status.cjs"
+  },
+  "dependencies": {
+    "electron": "45.7.0"
+  }
+}

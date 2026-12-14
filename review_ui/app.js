@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const labels = {pending:"На проверке",manual:"Вручную",auto:"Автоматически",absent:"Нет в каталоге",error:"Ошибки",all:"Все товары"};
+const labels = {outlier:"Разница > 2×",pending:"На проверке",manual:"Вручную",auto:"Автоматически",absent:"Нет в каталоге",error:"Ошибки",all:"Все товары"};
 const shopName = {directshop:"Directshop",greenprice:"GreenPrice",forcecom:"Forcecom",arondite:"Arondite",starlinecomp:"StarlineComp",whitewind:"Белый Ветер"};
 const whitewindCities = [["Алматы","stock_almaty"],["Астана","stock_astana"],["Павлодар","stock_pavlodar"]];
 const icons = {
@@ -49,20 +49,36 @@ async function refreshWhitewindStock(id,seq,start=true){
 function clearDetail(){
  st.itemSeq++;st.searchSeq++;st.detail=null;st.selected=null;st.results=[];$("detail").hidden=true;$("welcome").hidden=false;$("statepill").textContent="";
 }
-async function loadQueue(preferred=st.id,position=0){
+async function loadQueue(preferred=st.id,position=0,refresh=false){
  const seq=++st.listSeq;
  const shop=$("shop").value,category=$("category").value;
  $("hideRow").hidden=st.status!=="all";
  const data=await api("/api/queue",{shop,category,q:$("queueSearch").value.trim(),status:st.status,page:st.page,hide_reviewed:$("hideReviewed").checked?"1":"0"});
  if(seq!==st.listSeq)return;
+ const prev=st.queue;
  st.queue=data;st.page=data.page;
- $("category").innerHTML='<option value="">Все категории</option>'+data.groups.map(v=>'<option>'+esc(v)+'</option>').join("");$("category").value=category;
+ if(!refresh || JSON.stringify(prev?.groups)!==JSON.stringify(data.groups)){
+  $("category").innerHTML='<option value="">Все категории</option>'+data.groups.map(v=>'<option>'+esc(v)+'</option>').join("");$("category").value=category;
+ }
  $("dataset").textContent=data.live?"Каталоги магазинов":data.filename;$("catalogSize").textContent=fmt(data.catalog_size)+" SKU";
  let total=Object.values(data.counts).reduce((a,b)=>a+b,0);
+ const progress=data.progress||{};
+ const linked=(data.counts.auto||0)+(data.counts.manual||0);
+ $("matchPhase").textContent=!data.live?"Файл CSV":progress.loading?"Идёт сопоставление":"Автосопоставление включено";
+ $("matchPhase").dataset.state=!data.live?"file":progress.loading?"running":"ready";
+ $("matchTotals").textContent="В наличии с ценой "+fmt(total)+" · Связано с OVER "+fmt(linked)+" · На проверке "+fmt(data.counts.pending||0)+" · Проверить цену "+fmt(data.counts.outlier||0);
+ $("matchTime").textContent=data.live?[progress.matched?"Последняя обработка "+progress.matched:"",progress.checked?"Проверка новых карточек "+progress.checked:""].filter(Boolean).join(" · "):"";
  $("statuses").innerHTML=Object.keys(labels).filter(k=>k!=="error"||data.counts.error||st.status==="error").map(k=>'<button data-status="'+k+'" aria-pressed="'+(k===st.status)+'" class="'+(k===st.status?"active":"")+'">'+labels[k]+'<span class="badge">'+fmt(k==="all"?total:data.counts[k]||0)+'</span></button>').join("");
  $("total").textContent=fmt(data.total);$("pages").textContent=data.total?(data.page*data.size+1)+"–"+Math.min(data.total,(data.page+1)*data.size)+" из "+fmt(data.total):"0 товаров";
  $("prev").disabled=data.page===0;$("next").disabled=(data.page+1)*data.size>=data.total;
+ if(refresh && JSON.stringify(prev?.rows)===JSON.stringify(data.rows))return;
+ const scroll=$("queue").scrollTop;
  $("queue").innerHTML=data.rows.length?data.rows.map(r=>'<button data-id="'+r.id+'"><span class="qlabel"><span class="dot '+r.shop+'"></span>'+esc(shopName[r.shop])+' · '+esc(r.group)+'</span><div class="qname">'+esc(r.name)+'</div><span class="qcode">'+esc(r.article||"Артикул не указан")+'</span></button>').join(""):empty("По этим фильтрам товаров нет.");
+ if(refresh && st.id && data.rows.some(r=>r.id===st.id)){
+  for(const b of $("queue").querySelectorAll("button")){b.classList.toggle("active",b.dataset.id===st.id);b.setAttribute("aria-pressed",String(b.dataset.id===st.id));}
+  $("queue").scrollTop=scroll;
+  return;
+ }
  const first=data.rows.find(r=>r.id===preferred)||data.rows[Math.min(position,data.rows.length-1)];
  if(first)await openItem(first.id);else{st.id="";clearDetail();$("welcome").textContent="Нет товаров для сверки по выбранным фильтрам.";}
 }
@@ -74,7 +90,7 @@ async function openItem(id){
  st.detail=d;st.selected=d.linked;$("detail").hidden=false;$("welcome").hidden=true;
  const r=d.row;
  const whitewind=r.shop==="whitewind";
- $("source").innerHTML='<div class="itemname">'+esc(r.name||"Ошибка карточки")+'</div><div class="sub">'+esc(shopName[r.shop])+' · '+esc(r.group)+'</div>'+facts([["Артикул", (r.manufacturer_article??r.article)||"Не указан",true],["Код магазина",r.shop_sku,true],["Бренд",r.brand],[whitewind?"Онлайн-цена":"Цена",Number(r.price_kzt)>0?fmt(r.price_kzt)+" ₸":"Не указана"],["Наличие",whitewind?"":r.availability],["Результат парсера",r.error||r.match]])+(whitewind?'<div id="whitewindStock" aria-label="Наличие по городам" aria-live="polite"></div>':"")+link(r.url,"Карточка продавца");
+ $("source").innerHTML='<div class="itemname">'+esc(r.name||"Ошибка карточки")+'</div><div class="sub">'+esc(shopName[r.shop])+' · '+esc(r.group)+'</div>'+facts([["Артикул", (r.manufacturer_article??r.article)||"Не указан",true],["Код магазина",r.shop_sku,true],["Бренд",r.brand],[whitewind?"Онлайн-цена":"Цена",Number(r.price_kzt)>0?fmt(r.price_kzt)+" ₸":"Не указана"],["Наличие",whitewind?"":r.availability],["Клубная P1",r.bonus?fmt(r.bonus)+" ₸":""],["Уверенность",r.confidence],["Результат парсера",r.error||r.match]])+(whitewind?'<div id="whitewindStock" aria-label="Наличие по городам" aria-live="polite"></div>':"")+link(r.url,"Карточка продавца");
  if(whitewind){
   paintWhitewindStock(r);
   if(!r.error&&whitewindCities.some(([,key])=>r[key]==="Не проверено"))void refreshWhitewindStock(id,seq);
@@ -113,7 +129,7 @@ async function decide(action){
  try{
   await api("/api/decision",{}, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:d.row.id,version:d.version,action,sku})});
   notify(action==="manual"?"Пара сохранена":action==="reset"?"Решение отменено":"Отмечено: нет в каталоге");
-  const advance=action!=="reset"&&["pending","auto","all"].includes(st.status);
+  const advance=action!=="reset"&&["pending","auto","all","outlier"].includes(st.status);
   await loadQueue(advance?(next||""):st.id,advance?Math.max(index,0):0);
  }finally{st.busy=false;renderSelection();}
 }
@@ -139,3 +155,11 @@ $("file").onchange=safe(async()=>{
  }finally{$("file").value="";$("import").disabled=false;}
 });
 safe(loadQueue)();
+let polling=false;
+setInterval(async()=>{
+ if(document.hidden||polling||st.busy||!st.queue?.live||$("import").disabled)return;
+ polling=true;
+ try{await loadQueue(st.id,0,true);}
+ catch(e){$("matchPhase").textContent="Нет связи с сервером";$("matchPhase").dataset.state="offline";}
+ finally{polling=false;}
+},5000);

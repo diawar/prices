@@ -13,16 +13,18 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from p1_club_prices import load_kaspi_ids
+from p1_club_prices import load_kaspi_catalog, load_kaspi_ids
 from regional_prices import AS_OF_ZONE
 from catalog_parser import price
 
 
 DATABASE = "kaspi-bonus.sqlite"
+VERIFIED_LINKS = "kaspi-verified-links.json"
 BASE = "https://kaspi.kz"
 SELLER = "Kaspi"
 CITY_IDS = {"almaty": "750000000", "astana": "710000000", "pavlodar": "551010000"}
 PAGE_SIZE = 50
+QUOTE_RULES = 2
 RECEIPT_METHODS = ("PICKUP", "TO_DOOR", "POSTOMAT", "EXPRESS")
 DEFAULT_CATEGORIES = (
     "Твердотельные диски (SSD)", "Жесткие диски 3.5\" (для ПК)", "Материнские платы", "Процессоры",
@@ -87,7 +89,11 @@ def cheapest_for_receipt(offers, code, city, observed):
         for method in RECEIPT_METHODS:
             option = options.get(method) or {}
             day = day_of_receipt(option.get("delivery"))
-            if option.get("interCity") is not False or day not in days:
+            if day not in days:
+                continue
+            if option.get("interCity") is not False and not (
+                option.get("interCity") is True and method in {"TO_DOOR", "POSTOMAT"}
+            ):
                 continue
             if method == "PICKUP" and not offer.get("pointsWithAvailability"):
                 continue
@@ -108,8 +114,7 @@ def fetch_offer_page(code, city, page):
         "product": {"brand": "", "categoryCodes": []}, "sortOption": "PRICE", "filters": {},
     }
     request = Request(
-        f"{BASE}/yml/offer-view/offers/{code}",
-        data=json.dumps(payload).encode(),
+        f"{BASE}/yml/offer-view/offers/{code}", data=json.dumps(payload).encode(),
         headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json",
                  "Content-Type": "application/json", "Referer": source_url(code, city)},
     )
@@ -131,19 +136,27 @@ def fetch_quote(code, city):
 
 def connect_quotes(work):
     db = sqlite3.connect(work / DATABASE, timeout=10)
-    db.execute("""CREATE TABLE IF NOT EXISTS delivery_quotes (
-        code TEXT, city TEXT, checked TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(code, city)
-    )""")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS delivery_quotes (
+            code TEXT, city TEXT, checked TEXT NOT NULL, payload TEXT NOT NULL,
+            rules INTEGER NOT NULL DEFAULT 1, seen_at TEXT NOT NULL DEFAULT '', PRIMARY KEY(code, city)
+        )""")
+        columns = {column[1] for column in db.execute("PRAGMA table_info(delivery_quotes)")}
+        if "rules" not in columns:
+            db.execute("ALTER TABLE delivery_quotes ADD COLUMN rules INTEGER NOT NULL DEFAULT 1")
+        if "seen_at" not in columns:
+            db.execute("ALTER TABLE delivery_quotes ADD COLUMN seen_at TEXT NOT NULL DEFAULT ''")
     return db
 
 
-def load_kaspi_quotes(work, linked, city=None):
+def load_kaspi_quotes(work, by_code, city=None):
     source = work / DATABASE
-    if not linked or not source.is_file():
+    if not by_code or not source.is_file():
         return {}
-    by_code = {code: sku for sku, code in linked.items()}
-    selection = "SELECT code, city, checked, payload FROM delivery_quotes WHERE checked = ?"
-    params = (datetime.now(AS_OF_ZONE).date().isoformat(),)
+    selection = "SELECT code, city, checked, payload FROM delivery_quotes WHERE checked BETWEEN ? AND ? AND rules=?"
+    today = datetime.now(AS_OF_ZONE).date()
+    params = ((today-timedelta(days=1)).isoformat(),today.isoformat(),QUOTE_RULES)
     if city:
         selection += " AND city = ?"
         params += (city,)
@@ -157,11 +170,15 @@ def load_kaspi_quotes(work, linked, city=None):
             if sku is None:
                 continue
             quote = json.loads(raw)
+            if quote and quote.get("receipt_date") not in {today.isoformat(),(today+timedelta(days=1)).isoformat()}:
+                continue
             if quote:
                 quote.update(cash=Decimal(quote["cash"]), bonus=Decimal(quote["bonus"]) if quote["bonus"] else None,
                              fee=Decimal(quote["fee"]) if quote["fee"] is not None else None, checked=checked)
                 quote["net"] = bonus_price(quote)
-            quotes[sku][city] = quote
+            previous = quotes[sku].get(city)
+            if not previous or (quote and quote_order(quote) < quote_order(previous)):
+                quotes[sku][city] = quote
     return quotes
 
 
@@ -171,25 +188,67 @@ def bonus_price(quote):
     return None
 
 
+def quote_order(quote):
+    return (quote["cash"], quote["bonus"] is None, -(quote["bonus"] or 0),
+            quote["fee"] is None, quote["fee"] or 0, quote["url"])
+
+
+def kaspi_assignments(work, catalog):
+    links, _ = load_kaspi_catalog(work)
+    counts = Counter(code for codes in links.values() for code in codes)
+    by_code = {code: sku for sku, codes in links.items() if sku in catalog for code in codes if counts[code] == 1}
+    verified_path = work / VERIFIED_LINKS
+    if verified_path.is_file():
+        verified = json.loads(verified_path.read_text(encoding="utf-8"))
+        for code, record in verified.items():
+            sku = record["sku"]
+            if (counts[code] > 1 and code in links.get(sku, ()) and sku in catalog
+                    and record["article"] == catalog[sku].get("article")):
+                by_code[code] = sku
+    return by_code
+
+
 def kaspi_offers(work, catalog, city=None):
-    for sku, cities in load_kaspi_quotes(work, unique_ids(work, catalog), city).items():
+    for sku, cities in load_kaspi_quotes(work, kaspi_assignments(work, catalog), city).items():
         for region, quote in cities.items():
             if quote:
                 yield sku, region, {**quote, "merchant": quote["seller"], "seller": SELLER, "price": quote["net"]}
 
 
-def refresh(work, catalog, categories, requested, cities, limit, *, existing_sample=False, force=False):
-    linked = unique_ids(work, catalog)
-    if not linked:
-        raise ValueError("No unique Kaspi SKU mappings from P1.")
-    groups = defaultdict(list)
-    for sku in linked:
-        if sku in catalog and (group := catalog[sku].get("category")) in categories:
-            groups[group].append(sku)
-    chosen = {sku for sku in requested if sku in linked}
-    if categories:
+def kaspi_coverage(work, links):
+    source = work / DATABASE
+    codes = {code for assigned in links.values() for code in assigned}
+    counts = Counter()
+    if codes and source.is_file():
+        checked = datetime.now(AS_OF_ZONE).date().isoformat()
+        with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            fields = {column[1] for column in db.execute("PRAGMA table_info(delivery_quotes)")}
+            if "rules" in fields:
+                rows = db.execute("SELECT code, city FROM delivery_quotes WHERE checked=? AND rules=?",
+                                  (checked, QUOTE_RULES))
+                counts.update(city for code, city in rows if code in codes)
+    return len(codes), counts
+
+
+def refresh(work, catalog, categories, requested, cities, limit, *, existing_sample=False, force=False,
+            all_linked=False, checked_after=None):
+    if all_linked:
+        links, _ = load_kaspi_catalog(work)
+        active = {code for codes in links.values() for code in codes}
+        chosen_codes = active
+    else:
+        linked = unique_ids(work, catalog)
+        active = set(linked.values())
+        groups = defaultdict(list)
+        for sku in linked:
+            if (group := catalog[sku].get("category")) in categories:
+                groups[group].append(sku)
+        chosen = set(requested).intersection(linked)
         for skus in groups.values():
             chosen.update(sorted(skus, key=int, reverse=True)[:limit])
+        chosen_codes = {linked[sku] for sku in chosen}
+    if not active:
+        raise ValueError("No Kaspi SKU mappings from P1.")
     counts = Counter()
 
     def observe(task):
@@ -202,29 +261,47 @@ def refresh(work, catalog, categories, requested, cities, limit, *, existing_sam
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return task, None, "", type(exc).__name__
 
-    with closing(connect_quotes(work)) as db, ThreadPoolExecutor(max_workers=4) as pool:
+    workers = 3 if all_linked else 4
+    batch_size = 3 * workers
+    with closing(connect_quotes(work)) as db, ThreadPoolExecutor(max_workers=workers) as pool:
         checked = datetime.now(AS_OF_ZONE).date().isoformat()
-        existing = set() if force else set(db.execute("SELECT code, city FROM delivery_quotes WHERE checked=?", (checked,)))
-        planned = {(linked[sku], city) for sku in chosen for city in cities}
+        existing = set() if force else set(db.execute(
+            "SELECT code, city FROM delivery_quotes WHERE checked=? AND rules=?", (checked, QUOTE_RULES)))
+        if checked_after is not None:
+            after = datetime.fromisoformat(checked_after).astimezone(AS_OF_ZONE)
+            cutoff = after.isoformat(timespec="seconds")
+            # Earlier versions stamped successful offers inside their public quote.
+            existing = set(db.execute("""
+                SELECT code, city FROM delivery_quotes WHERE checked>=? AND rules=? AND
+                (seen_at>=? OR (seen_at='' AND json_extract(payload, '$.observed')>=?))
+            """, (after.date().isoformat(), QUOTE_RULES, cutoff, after.isoformat(timespec="minutes"))))
+        planned = {(code, city) for code in chosen_codes for city in cities}
         if existing_sample:
             tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            active = set(linked.values())
             for table in {"quotes", "same_day_quotes", "delivery_quotes"} & tables:
                 planned.update((code, city) for code, city in db.execute(f"SELECT code, city FROM {table}")
                                if code in active and city in cities)
         jobs = sorted(planned - existing)
+        if all_linked:
+            # Check newly linked P1 products in all cities before revisiting known offers.
+            prior = set(db.execute("SELECT DISTINCT code,city FROM delivery_quotes"))
+            jobs.sort(key=prior.__contains__)
+        if checked_after is not None:
+            counts["already_checked"] = len(planned & existing)
         print(f"Kaspi: {len(jobs)} card-city checks for today or tomorrow", flush=True)
-        for start in range(0, len(jobs), 12):
-            batch = list(pool.map(observe, jobs[start:start + 12]))
+        for start in range(0, len(jobs), batch_size):
+            batch = list(pool.map(observe, jobs[start:start + batch_size]))
             for _, quote, _, error in batch:
                 counts[error or ("bonus" if quote.get("bonus") else "no_bonus" if quote else "no_offer")] += 1
             with db:
-                db.executemany("INSERT OR REPLACE INTO delivery_quotes VALUES (?, ?, ?, ?)",
-                               [(code, city, checked, json.dumps(quote, ensure_ascii=False))
+                seen_at = datetime.now(AS_OF_ZONE).isoformat(timespec="seconds")
+                db.executemany("INSERT OR REPLACE INTO delivery_quotes (code, city, checked, payload, rules, seen_at) VALUES (?, ?, ?, ?, ?, ?)",
+                               [(code, city, checked, json.dumps(quote, ensure_ascii=False), QUOTE_RULES, seen_at)
                                 for (code, city), quote, checked, _ in batch if quote is not None])
-            if start % 36 == 0 or start + 12 >= len(jobs):
-                print(f"{min(start + 12, len(jobs))}/{len(jobs)}", dict(counts), flush=True)
-            if sum(error in {"429", "503"} for _, _, _, error in batch) >= 6:
+            if start % (120 if all_linked else 36) == 0 or start + batch_size >= len(jobs):
+                print(f"{min(start + batch_size, len(jobs))}/{len(jobs)}", dict(counts), flush=True)
+            access_errors = sum(error in {"403", "503"} for _, _, _, error in batch)
+            if any(error == "429" for _, _, _, error in batch) or access_errors * 2 >= len(batch):
                 print("Kaspi temporarily unavailable; partial results saved.", flush=True)
                 break
     return counts
@@ -237,10 +314,13 @@ if __name__ == "__main__":
     parser.add_argument("--sku", action="append", default=[])
     parser.add_argument("--city", action="append", choices=CITY_IDS)
     parser.add_argument("--limit", type=int, default=10)
-    parser.add_argument("--existing-sample", action="store_true")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--existing-sample", action="store_true")
+    scope.add_argument("--all-linked", action="store_true", help="Check every distinct Kaspi code linked from P1.")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
     catalog = json.loads((args.work / "ast3-p1.json").read_text(encoding="utf-8-sig"))
-    categories = args.category if args.category is not None else (() if args.sku or args.existing_sample else DEFAULT_CATEGORIES)
+    categories = args.category if args.category is not None else (
+        () if args.sku or args.existing_sample or args.all_linked else DEFAULT_CATEGORIES)
     print(dict(refresh(args.work, catalog, categories, args.sku, args.city or CITY_IDS, args.limit,
-                       existing_sample=args.existing_sample, force=args.force)), flush=True)
+                       existing_sample=args.existing_sample, force=args.force, all_linked=args.all_linked)), flush=True)

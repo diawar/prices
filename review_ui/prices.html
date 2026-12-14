@@ -11,6 +11,7 @@
   <main class="regional-main">
     <h1>Цены по городам</h1>
     <p class="regional-note">Клубная OVER берётся из P1. Для Kaspi берём самое дешёвое предложение с получением сегодня или завтра в этом городе и вычитаем бонус за Kaspi Gold. Если доставка платная, её стоимость показана отдельно.</p>
+    $kaspi_coverage
     <section class="panel" aria-label="Сравнение цен">
       <form class="regional-filters" action="/prices" method="get">
         <label><span>Поиск</span><input name="q" value="$query" placeholder="Название, артикул или SKU OVER"></label>
@@ -21,8 +22,8 @@
       </form>
       <div class="regional-scroll" tabindex="0" aria-label="Таблица цен">
         <table class="regional-table">
-          <colgroup><col class="regional-product"><col><col><col></colgroup>
-          <thead><tr><th scope="col">Товар OVER</th><th scope="col">Алматы</th><th scope="col">Астана</th><th scope="col">Павлодар</th></tr></thead>
+          <colgroup><col class="regional-product"><col class="regional-special"><col><col><col></colgroup>
+          <thead><tr><th scope="col">Товар OVER</th><th scope="col">Спец. цена OVER</th><th scope="col">Алматы</th><th scope="col">Астана</th><th scope="col">Павлодар</th></tr></thead>
           <tbody>$rows</tbody>
         </table>
       </div>

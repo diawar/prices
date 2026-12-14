@@ -1,14 +1,14 @@
 """Compare prices by OVER category using pairs of prices for the same SKU."""
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 from html import escape
 from statistics import median, quantiles
 from urllib.parse import urlencode
 
 from article_match import is_chip, norm
 from catalog_parser import SHOPS
-from regional_prices import checked_offer, city_stock, currency
+from regional_prices import AS_OF_ZONE, checked_offer, city_stock, currency
 from whitewind_stock import CITIES
 
 
@@ -42,8 +42,12 @@ def seller_offers(offers):
     return grouped
 
 
+def fresh(stamp):
+    return bool(stamp and 0 <= (datetime.now(AS_OF_ZONE).date()-date.fromisoformat(stamp)).days <= MAX_PRICE_GAP_DAYS)
+
+
 def comparable_dates(left, right):
-    return bool(left and right and abs((date.fromisoformat(left) - date.fromisoformat(right)).days)
+    return bool(fresh(left) and fresh(right) and abs((date.fromisoformat(left) - date.fromisoformat(right)).days)
                 <= MAX_PRICE_GAP_DAYS)
 
 
@@ -218,7 +222,5 @@ def render_categories(params, catalog, offers, template, club_prices):
         table_mode="" if comparing_stores else " category-table-parity",
         market_current="" if comparing_stores else ' aria-current="page"',
         stores_current=' aria-current="page"' if comparing_stores else "",
-        kaspi_refresh=('<button type="button" id="kaspiRefresh">Обновить цены Kaspi</button>'
-                       '<span id="kaspiRefreshStatus" class="sub" role="status"></span>') if scope in CITY_OPTIONS else "",
         **view_urls,
     )

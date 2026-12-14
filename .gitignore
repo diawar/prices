@@ -19,3 +19,8 @@
 **/__pycache__/
 **/node_modules/
 **/.venv/
+
+!/dns_extension/manifest.json
+!/dns_extension/worker.js
+!/dns_parsing/*.cjs
+!/dns_parsing/package*.json
